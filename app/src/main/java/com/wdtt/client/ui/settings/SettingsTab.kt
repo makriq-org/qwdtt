@@ -68,6 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import android.content.Intent
@@ -78,6 +79,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wdtt.client.VkAuthWebViewManager
+import com.wdtt.client.VkAccount
+import com.wdtt.client.VkAccountInfo
 import com.wdtt.client.ManlCaptchaWebViewManager
 import kotlin.math.roundToInt
 import android.content.ClipData
@@ -230,13 +233,21 @@ fun SettingsTabContent(
     var useWVCaptcha by rememberSaveable { mutableStateOf(false) }
     var isManualMode by rememberSaveable { mutableStateOf(true) }
     var wbvManualMode by rememberSaveable { mutableStateOf(true) }
+    val vkTeamsCreds by settingsStore.vkTeamsCreds.collectAsStateWithLifecycle(initialValue = true)
     var vkAccountAuth by rememberSaveable { mutableStateOf(false) }
     var vkAuthBusy by remember { mutableStateOf(false) }
     var vkLoggedIn by remember { mutableStateOf(false) }
+    var vkAccount by remember { mutableStateOf<VkAccount?>(null) }
+    LaunchedEffect(vkLoggedIn, vkAccountAuth) {
+        vkAccount = if (vkLoggedIn && vkAccountAuth) VkAccountInfo.current(context) else null
+    }
     // Режим включает и окно «VK отключил анонимный вход» (MainActivity, хеши).
     LaunchedEffect(Unit) {
-        settingsStore.vkAuthMode.collect { mode ->
-            vkAccountAuth = !mode.equals("anonymous", ignoreCase = true)
+        // В режиме VK Teams вход в аккаунт не участвует, даже если был включён.
+        combine(settingsStore.vkAuthMode, settingsStore.vkTeamsCreds) { mode, teams ->
+            !teams && !mode.equals("anonymous", ignoreCase = true)
+        }.collect { account ->
+            vkAccountAuth = account
             vkLoggedIn = VkAuthWebViewManager.hasVkSessionCookie()
         }
     }
@@ -269,8 +280,8 @@ fun SettingsTabContent(
     )
     var accountPerHashInput by remember { mutableStateOf(SettingsStore.VK_ACCOUNT_DEFAULT_WORKERS_PER_HASH) }
     LaunchedEffect(savedAccountPerHash) { accountPerHashInput = savedAccountPerHash }
-    val dynamicMaxWorkers = remember(filledHashCount, vkAccountAuth) {
-        SettingsStore.maxWorkers(vkAccountAuth, filledHashCount.coerceAtLeast(1)).toFloat()
+    val dynamicMaxWorkers = remember(filledHashCount, vkAccountAuth, vkTeamsCreds) {
+        SettingsStore.maxWorkers(vkAccountAuth, filledHashCount.coerceAtLeast(1), vkTeamsCreds).toFloat()
     }
 
     val vkAnonPath by settingsStore.vkAnonPath.collectAsStateWithLifecycle(initialValue = "vkcalls")
@@ -338,6 +349,7 @@ fun SettingsTabContent(
         val captchaMethod = settingsStore.captchaSolveMethod.first()
         val wbvCaptchaMethod = settingsStore.captchaWbvSolveMethod.first()
         val vkAuthMode = settingsStore.vkAuthMode.first()
+        val teamsAtStart = settingsStore.vkTeamsCreds.first()
         
         val embeddedPort = PeerAddress.port(peer)
         peerInput = PeerAddress.host(peer)
@@ -345,9 +357,11 @@ fun SettingsTabContent(
             .filter { it.isNotBlank() && it.length >= 16 }
             .distinct()
         val initialHashesCount = initialHashesList.size.coerceAtLeast(1)
+        val accountAtStart = !teamsAtStart && !vkAuthMode.equals("anonymous", ignoreCase = true)
         workersInput = roundToGroup(
             workers.toFloat(),
-            SettingsStore.maxAnonymousWorkers(initialHashesCount).toFloat()
+            SettingsStore.maxWorkers(accountAtStart, initialHashesCount, teamsAtStart).toFloat(),
+            accountAtStart
         )
         portInput = port.toString()
         manualPortsEnabled = manualPorts
@@ -369,7 +383,7 @@ fun SettingsTabContent(
         useWVCaptcha = captchaMode != "rjs"
         wbvManualMode = wbvCaptchaMethod != "auto"
         isManualMode = if (captchaMode == "wv") wbvManualMode else captchaMethod != "auto"
-        vkAccountAuth = !vkAuthMode.equals("anonymous", ignoreCase = true)
+        vkAccountAuth = !teamsAtStart && !vkAuthMode.equals("anonymous", ignoreCase = true)
         goDnsCustomInput = settingsStore.goDnsCustom.first()
         goDnsDohCustomInput = settingsStore.goDnsDohCustom.first().ifBlank {
             val legacy = settingsStore.goDnsCustom.first()
@@ -392,7 +406,7 @@ fun SettingsTabContent(
         }
     }
 
-    LaunchedEffect(currentProfileId, savedPeer, savedWorkers, savedListenPort, vkAccountAuth, combinedHashes) {
+    LaunchedEffect(currentProfileId, savedPeer, savedWorkers, savedListenPort, vkAccountAuth, combinedHashes, vkTeamsCreds) {
         if (currentProfileId.isBlank()) return@LaunchedEffect
         if (savedPeer.isNotBlank()) {
             peerInput = PeerAddress.host(savedPeer)
@@ -402,7 +416,7 @@ fun SettingsTabContent(
         }
         portInput = savedListenPort.toString()
         val hashesCount = combinedHashes.split(",").filter { it.isNotBlank() }.size.coerceAtLeast(1)
-        val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount).toFloat()
+        val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount, vkTeamsCreds).toFloat()
         workersInput = roundToGroup(savedWorkers.toFloat(), maxW, vkAccountAuth)
     }
 
@@ -460,7 +474,7 @@ fun SettingsTabContent(
             val savedLocalPort = if (manualPortsEnabled) portInput.toIntOrNull()?.coerceIn(1, 65535) ?: 9000 else 9000
             val hashesList = hashes.split(Regex("[,\\s\\n]+")).filter { it.isNotBlank() && it.length >= 16 }.distinct()
             val hashesCount = hashesList.size.coerceAtLeast(1)
-            val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount)
+            val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount, vkTeamsCreds)
             val finalWorkers = workersInput.toInt().coerceIn(SettingsStore.minWorkers(vkAccountAuth), maxW)
             val host = PeerAddress.host(peerInput.trim())
             settingsStore.save(
@@ -478,7 +492,7 @@ fun SettingsTabContent(
             val savedLocalPort = if (manualPortsEnabled) portInput.toIntOrNull()?.coerceIn(1, 65535) ?: 9000 else 9000
             val hashesList = combinedHashes.split(Regex("[,\\s\\n]+")).filter { it.isNotBlank() && it.length >= 16 }.distinct()
             val hashesCount = hashesList.size.coerceAtLeast(1)
-            val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount)
+            val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount, vkTeamsCreds)
             val finalWorkers = workersInput.toInt().coerceIn(SettingsStore.minWorkers(vkAccountAuth), maxW)
             val host = PeerAddress.host(peerInput.trim())
             settingsStore.save(
@@ -491,11 +505,11 @@ fun SettingsTabContent(
     val scrollState = rememberScrollState()
 
     val isPeerValid = peerInput.isNotBlank()
-    val isHashesValid = combinedHashes.isNotBlank()
+    val isHashesValid = vkTeamsCreds || combinedHashes.isNotBlank()
     val socksAuthValid = connectionMode != SettingsStore.CONNECTION_MODE_SOCKS || !socksAuthEnabled ||
         (socksUsernameInput.isNotBlank() && socksPasswordInput.isNotBlank())
     val isValid = isPeerValid && isHashesValid && savedConnectionPassword.isNotBlank() &&
-        !hasInputHashErrors && socksAuthValid
+        (vkTeamsCreds || !hasInputHashErrors) && socksAuthValid
     val effectiveServerDtlsPort = if (manualPortsEnabled) serverDtlsPortInput.toIntOrNull()?.coerceIn(1, 65535) ?: 56000 else 56000
     val effectiveLocalPort = if (manualPortsEnabled) portInput.toIntOrNull()?.coerceIn(1, 65535) ?: 9000 else 9000
     fun startTunnelService() {
@@ -503,7 +517,7 @@ fun SettingsTabContent(
         val effectiveCaptchaSolveMethod = if (!autoCaptchaEnabled && effectiveCaptchaMode == "wv" && isManualMode) "manual" else "auto"
         val hashesList = combinedHashes.split(Regex("[,\\s\\n]+")).filter { it.isNotBlank() && it.length >= 16 }.distinct()
         val hashesCount = hashesList.size.coerceAtLeast(1)
-        val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount)
+        val maxW = SettingsStore.maxWorkers(vkAccountAuth, hashesCount, vkTeamsCreds)
         val finalWorkers = workersInput.toInt().coerceIn(SettingsStore.minWorkers(vkAccountAuth), maxW)
         val host = PeerAddress.host(peerInput.trim())
         val peerForTunnel = PeerAddress.ensurePort(host, effectiveServerDtlsPort)
@@ -684,7 +698,7 @@ fun SettingsTabContent(
                     
                     // Coerce workers count to new max immediately!
                     val newHashCount = combined.split(",").filter { it.isNotBlank() && it.length >= 16 }.size.coerceAtLeast(1)
-                    val newMax = SettingsStore.maxWorkers(vkAccountAuth, newHashCount)
+                    val newMax = SettingsStore.maxWorkers(vkAccountAuth, newHashCount, vkTeamsCreds)
                     if (workersInput > newMax) {
                         workersInput = newMax.toFloat()
                     }
@@ -1267,7 +1281,7 @@ fun SettingsTabContent(
                         Text(
                             "Оба варианта — полноценный VPN (весь трафик через туннель), отличается только " +
                                 "транспортный протокол. WireGuard — основной, проверенный. Raw — без " +
-                                "WireGuard вообще, эксперимент, нужен сервер с -listen-raw. SOCKS5 — без " +
+                                "WireGuard вообще, эксперимент. SOCKS5 — без " +
                                 "VPN-разрешения, прокси вручную.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1540,44 +1554,6 @@ fun SettingsTabContent(
                         )
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Маскировка трафика",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            "RTP-пакеты под аудио (OPUS) или видео (H.264) звонок VK.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("audio" to "Аудио", "video" to "Видео").forEach { (mode, label) ->
-                                FilterChip(
-                                    selected = obfsMode == mode,
-                                    onClick = {
-                                        if (!tunnelRunning) {
-                                            scope.launch { settingsStore.saveObfsMode(mode) }
-                                        }
-                                    },
-                                    label = { Text(label) },
-                                    enabled = !tunnelRunning,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        if (tunnelRunning) {
-                            Text(
-                                "Смена режима — после отключения туннеля",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     // ═══ Раздел: О приложении ═══
@@ -1840,38 +1816,8 @@ fun SettingsTabContent(
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                        // Копия отчета
-                        OutlinedButton(
-                            onClick = {
-                                val reportText = """
-                                    Приложение: qWDTT
-                                    Версия: $currentVersion
-                                    Android API: ${Build.VERSION.SDK_INT}
-                                    Архитектура (ABI): ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}
-                                    Устройство: ${Build.MANUFACTURER} ${Build.MODEL}
-                                """.trimIndent()
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("qWDTT Report", reportText))
-                                Toast.makeText(context, "Отчёт о системе скопирован!", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Скопировать системный отчёт")
-                        }
-
                         Spacer(Modifier.height(12.dp))
                     }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { showAppSettingsDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Готово")
                     }
                 }
             }
@@ -2234,32 +2180,34 @@ fun SettingsTabContent(
                 )
             )
 
-            OutlinedButton(
-                onClick = { showHashesDialog = true },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (hasInputHashErrors) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                )
-            ) {
-                Icon(Icons.Default.Tag, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("VK Хеши ($filledHashCount)", fontWeight = FontWeight.SemiBold)
-            }
+            if (!vkTeamsCreds) {
+                OutlinedButton(
+                    onClick = { showHashesDialog = true },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasInputHashErrors) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Icon(Icons.Default.Tag, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("VK Хеши ($filledHashCount)", fontWeight = FontWeight.SemiBold)
+                }
 
-            val errorTexts = hashErrors.filter { !it.contains("короткий") }
-            if (errorTexts.isNotEmpty()) {
-                Text(
-                    text = errorTexts.joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                val errorTexts = hashErrors.filter { !it.contains("короткий") }
+                if (errorTexts.isNotEmpty()) {
+                    Text(
+                        text = errorTexts.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 
@@ -2363,6 +2311,14 @@ fun SettingsTabContent(
                         enabled = !tunnelRunning,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (vkTeamsCreds) {
+                        Text(
+                            "Звонков будет создано: ${currentWorkersVal.toInt() / WORKERS_PER_GROUP}. " +
+                                "Рекомендуем 18–36 потоков.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 // — Разделитель —
@@ -2371,6 +2327,81 @@ fun SettingsTabContent(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 )
 
+                // — Маскировка трафика —
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Маскировка",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("audio" to "Аудио", "video" to "Видео", "unified" to "Микс").forEach { (mode, label) ->
+                        ProtocolChip(
+                            label,
+                            obfsMode == mode,
+                            enabled = !tunnelRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            scope.launch { settingsStore.saveObfsMode(mode) }
+                        }
+                    }
+                }
+                Text(
+                    when (obfsMode) {
+                        "video" -> "Трафик выглядит как видеозвонок VK (H.264)."
+                        "unified" -> "Как настоящий звонок: мелкие пакеты идут голосом, крупные — видео."
+                        else -> "Трафик выглядит как голосовой звонок VK (OPUS)."
+                    } + if (tunnelRunning) " Сменить можно после отключения." else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+
+                // — Способ получения TURN-кредов —
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "Способ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProtocolChip("VK Teams", vkTeamsCreds, enabled = !tunnelRunning) {
+                            scope.launch { settingsStore.saveVkTeamsCreds(true) }
+                        }
+                        ProtocolChip("Ссылки VK", !vkTeamsCreds, enabled = !tunnelRunning) {
+                            scope.launch { settingsStore.saveVkTeamsCreds(false) }
+                        }
+                    }
+                }
+                Text(
+                    if (vkTeamsCreds) {
+                        "Ничего настраивать не нужно: ни ссылок на звонки, ни входа в VK."
+                    } else {
+                        "Запасной способ: нужны свои ссылки на звонки VK."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+
+                if (!vkTeamsCreds) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2402,78 +2433,72 @@ fun SettingsTabContent(
                 }
 
                 if (vkAccountAuth) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                vkAuthBusy = true
-                                try {
-                                    val result = VkAuthWebViewManager.loginOnly(context)
-                                    result.onSuccess {
-                                        vkLoggedIn = true
-                                        Toast.makeText(
-                                            context,
-                                            "Вход в VK выполнен",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }.onFailure {
-                                        vkLoggedIn = VkAuthWebViewManager.hasVkSessionCookie()
-                                        Toast.makeText(
-                                            context,
-                                            "VK: ${it.message ?: "ошибка"}",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                } finally {
-                                    vkAuthBusy = false
-                                }
-                            }
-                        },
-                        enabled = !tunnelRunning && !vkAuthBusy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (vkAuthBusy) "Ожидание входа VK..." else "Войти в VK")
-                    }
                     if (vkLoggedIn) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 4.dp),
+                                .padding(top = 4.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
                                 Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = Color(0xFF43A047),
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                "Вход в VK выполнен",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF43A047),
-                                fontWeight = FontWeight.Medium
-                            )
+                            val account = vkAccount
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    account?.name?.ifBlank { null } ?: "Вход в VK выполнен",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    if (account != null) "id${account.id}" else "Не удалось узнать имя аккаунта",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                VkAuthWebViewManager.logout()
+                                vkAccount = null
+                                vkLoggedIn = VkAuthWebViewManager.hasVkSessionCookie()
+                                Toast.makeText(context, "Вы вышли из аккаунта VK", Toast.LENGTH_SHORT).show()
+                            },
+                            enabled = !tunnelRunning && !vkAuthBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Выйти из аккаунта VK")
                         }
                     } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    vkAuthBusy = true
+                                    try {
+                                        val result = VkAuthWebViewManager.loginOnly(context)
+                                        result.onSuccess {
+                                            vkLoggedIn = true
+                                        }.onFailure {
+                                            vkLoggedIn = VkAuthWebViewManager.hasVkSessionCookie()
+                                            Toast.makeText(
+                                                context,
+                                                "VK: ${it.message ?: "ошибка"}",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } finally {
+                                        vkAuthBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !tunnelRunning && !vkAuthBusy,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                "Вход в VK не выполнен",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Text(if (vkAuthBusy) "Ожидание входа VK..." else "Войти в VK")
                         }
                     }
                 }
@@ -2646,6 +2671,7 @@ fun SettingsTabContent(
                             }
                         }
                     }
+                }
                 }
                 }
                 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"math/rand"
 	"net"
@@ -12,6 +13,22 @@ import (
 )
 
 const workersPerGroup = 9
+
+// teamsMaxWorkers — предел потоков в режиме VK Teams: каждые 9 потоков — это
+// отдельный гость и звонок, поэтому потолок не зависит от числа ссылок
+// (SettingsStore.TEAMS_MAX_WORKERS).
+const teamsMaxWorkers = 54
+
+// teamsWorkerPlan проверяет число потоков в режиме VK Teams: допустимы только
+// кратные 9 значения от 9 до teamsMaxWorkers. Молча подрезать нельзя — иначе
+// пользователь получит не то число звонков, которое выбрал.
+func teamsWorkerPlan(requested int) (int, error) {
+	if requested < workersPerGroup || requested > teamsMaxWorkers || requested%workersPerGroup != 0 {
+		return 0, fmt.Errorf("в VK Teams воркеров должно быть кратно %d в диапазоне %d..%d, получено %d",
+			workersPerGroup, workersPerGroup, teamsMaxWorkers, requested)
+	}
+	return requested, nil
+}
 
 // Режим аккаунта VK: у каждой ссылки свои TURN-креды и своя квота VK —
 // 10 relay на ссылку, квоты разных ссылок независимы (замер 02.12.2026).
@@ -113,7 +130,7 @@ func WorkerGroup(
 ) {
 	// Каскадный запуск: ждем свою очередь
 	if waitReady != nil {
-		log.Printf("[ГРУППА #%d] Ожидание сигнала от предыдущей группы...", groupID)
+		log.Printf("[ГРУППА #%d] Жду запуска предыдущей группы", groupID)
 		select {
 		case <-waitReady:
 		case <-ctx.Done():
@@ -178,7 +195,7 @@ func WorkerGroup(
 		}
 	}
 
-	log.Printf("[ГРУППА #%d] Креды OK, TURN: %v, %d воркеров", groupID, creds.TurnURLs, len(workerIDs))
+	log.Printf("[ГРУППА #%d] Креды OK, TURN %s, воркеров: %d", groupID, strings.Join(creds.TurnURLs, ", "), len(workerIDs))
 	markDiagCredsReady()
 
 	var credsMu sync.RWMutex
@@ -195,7 +212,7 @@ func WorkerGroup(
 		now := time.Now().Unix()
 		last := lastCredRefresh.Load()
 		if last > 0 && now-last < 15 {
-			log.Printf("[TURN] Креды уже обновлялись %d сек назад, ждём следующий retry (%s)", now-last, reason)
+			log.Printf("[TURN] Креды обновлялись %d с назад, пропускаю (%s)", now-last, reason)
 			return true
 		}
 
@@ -216,7 +233,7 @@ func WorkerGroup(
 		creds = &Credentials{User: u, Pass: p, TurnURLs: urls, CacheStreamID: credStreamID}
 		credsMu.Unlock()
 		lastCredRefresh.Store(time.Now().Unix())
-		log.Printf("[TURN] Креды обновлены после %s, TURN urls=%d", reason, len(urls))
+		log.Printf("[TURN] Креды обновлены после %s, TURN %s", reason, strings.Join(urls, ", "))
 		return true
 	}
 
@@ -262,7 +279,7 @@ func WorkerGroup(
 			delayMs := 500 + rand.Intn(250)
 			time.Sleep(time.Duration(delayMs) * time.Millisecond)
 			close(signalReady)
-			log.Printf("[ГРУППА #%d] Успешный старт! Передача эстафеты следующей группе...", groupID)
+			log.Printf("[ГРУППА #%d] Запущена, стартует следующая", groupID)
 		}()
 	}
 

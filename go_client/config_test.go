@@ -82,6 +82,37 @@ func TestConfigFileAppliesWithoutFlags(t *testing.T) {
 	}
 }
 
+// TestConfigTeamsModeWithoutLinks проверяет конфигурацию супервизора для VK
+// Teams: ссылки на звонки не задаются, режим берётся из vk-auth, а кэш кредов
+// из teams-cache.
+func TestConfigTeamsModeWithoutLinks(t *testing.T) {
+	path := writeConfig(t, map[string]any{
+		"mode":        "socks",
+		"peer":        "vpn.example.com:56003",
+		"password":    "secret",
+		"vk-auth":     "teams",
+		"teams-cache": "/data/qwdtt/teams.json",
+		"workers":     9,
+	}, 0600)
+	cfg, err := readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := defaultOptionsForTest()
+	if err = cfg.apply(opts, nil); err != nil {
+		t.Fatal(err)
+	}
+	if opts.VKAuth != "teams" || opts.TeamsCache != "/data/qwdtt/teams.json" {
+		t.Fatalf("unexpected teams options: %+v", opts)
+	}
+	if opts.VKHash != "" {
+		t.Fatalf("в режиме VK Teams ссылки не нужны, получено %q", opts.VKHash)
+	}
+	if err = opts.validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConfigFileRejectsLoosePermissions(t *testing.T) {
 	path := writeConfig(t, map[string]any{"mode": "socks"}, 0644)
 	if _, err := readClientConfig(path); err == nil {

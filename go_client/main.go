@@ -233,6 +233,7 @@ func main() {
 	vkAuthMode := &opts.VKAuth
 	vkAnonPath := &opts.VKAnonPath
 	vkCredsFile := &opts.VKCredsFile
+	teamsCache := &opts.TeamsCache
 	goDNS := &opts.GoDNS
 	dnsFallback := &opts.DNSFallback
 	obfsMode := &opts.Obfs
@@ -273,6 +274,12 @@ func main() {
 	}
 
 	hashes := ParseHashes(*vkHash)
+	if activeVkAuthMode == vkAuthModeTeams {
+		setTeamsCacheFile(*teamsCache)
+		// Звонок клиент создаёт сам, переданные ссылки не используются.
+		*vkHash = teamsLinkPlaceholder
+		hashes = []string{teamsLinkPlaceholder}
+	}
 	if *checkHashes {
 		if len(hashes) == 0 {
 			log.Fatal("[CHECK] Нужен -vk со списком хешей")
@@ -320,14 +327,26 @@ func main() {
 		log.Fatalf("[КЛИЕНТ] Поддерживается не более %d VK-хешей", maxWorkerHashes)
 	}
 	groupSize := workersPerGroup
-	if getVkAuthMode() == "account" {
+	switch getVkAuthMode() {
+	case "account":
 		requested := *numW
 		*numW, groupSize = accountWorkerPlan(requested, *accountPerHash, len(hashes))
 		log.Printf("[КЛИЕНТ] Аккаунт VK: %d потоков на ссылку × %d ссылок (запрошено %d, запущу %d)", groupSize, len(hashes), requested, *numW)
-	} else if *numW > maxWorkers {
-		log.Fatalf("[КЛИЕНТ] Воркеров %d больше предела %d", *numW, maxWorkers)
-	} else if limit := maxWorkersPerHash * len(hashes); *numW > limit {
-		log.Fatalf("[КЛИЕНТ] Воркеров %d больше предела %d (27 на каждый из %d хешей)", *numW, limit, len(hashes))
+	case vkAuthModeTeams:
+		// В VK Teams каждая группа из 9 потоков — отдельный гость и звонок,
+		// поэтому предел не зависит от числа хешей.
+		planned, err := teamsWorkerPlan(*numW)
+		if err != nil {
+			log.Fatalf("[КЛИЕНТ] %v", err)
+		}
+		*numW = planned
+	default:
+		if *numW > maxWorkers {
+			log.Fatalf("[КЛИЕНТ] Воркеров %d больше предела %d", *numW, maxWorkers)
+		}
+		if limit := maxWorkersPerHash * len(hashes); *numW > limit {
+			log.Fatalf("[КЛИЕНТ] Воркеров %d больше предела %d (27 на каждый из %d хешей)", *numW, limit, len(hashes))
+		}
 	}
 	if *numW < 1 {
 		*numW = 1
@@ -632,6 +651,10 @@ func main() {
 		case <-ctx.Done():
 		}
 	}()
+
+	if activeVkAuthMode == vkAuthModeTeams {
+		enableTeamsUseTracking()
+	}
 
 	var wg sync.WaitGroup
 	workerIDCounter := 1

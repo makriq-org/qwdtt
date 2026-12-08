@@ -187,6 +187,6 @@ func startUserspaceWireGuardConfig(cfg *wgQuickConfig, dns []netip.Addr) (*devic
 		dev.Close()
 		return nil, nil, fmt.Errorf("Up: %w", err)
 	}
-	log.Printf("[SOCKS] Userspace WireGuard up (addr=%v endpoint=%s)", cfg.addresses, cfg.endpoint)
+	log.Printf("[SOCKS] WireGuard поднят: адрес %v, сервер %s", cfg.addresses, cfg.endpoint)
 	return dev, tnet, nil
 }

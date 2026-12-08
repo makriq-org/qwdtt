@@ -71,6 +71,7 @@ type clientFileConfig struct {
 	VKAuth      string   `json:"vk-auth"`
 	VKAnonPath  string   `json:"vk-anon-path"`
 	VKCredsFile string   `json:"vk-creds-file"`
+	TeamsCache  string   `json:"teams-cache"`
 	GoDNS       string   `json:"go-dns"`
 	DNSFallback []string `json:"dns-fallback"`
 	DNSServer   string   `json:"dns-server"`
@@ -245,6 +246,9 @@ func (c *clientFileConfig) apply(o *clientOptions, explicit map[string]bool) err
 	if c.VKCredsFile != "" {
 		set("vk-creds-file", func() { o.VKCredsFile = c.VKCredsFile })
 	}
+	if c.TeamsCache != "" {
+		set("teams-cache", func() { o.TeamsCache = c.TeamsCache })
+	}
 	if c.GoDNS != "" {
 		set("go-dns", func() { o.GoDNS = c.GoDNS })
 	}
@@ -303,6 +307,7 @@ type clientOptions struct {
 	VKAuth         string
 	VKAnonPath     string
 	VKCredsFile    string
+	TeamsCache     string
 	GoDNS          string
 	DNSFallback    string
 	Obfs           string
@@ -432,12 +437,13 @@ func bindClientFlags(o *clientOptions) {
 	flag.StringVar(&o.DeviceID, "device-id", "unknown", "уникальный ID устройства")
 	flag.StringVar(&o.Password, "password", "", "пароль подключения")
 	flag.StringVar(&o.CaptchaMode, "captcha-mode", "auto", "режим обхода капчи (auto/native/wv/rjs)")
-	flag.StringVar(&o.VKAuth, "vk-auth", "anonymous", "режим VK авторизации (account/anonymous)")
+	flag.StringVar(&o.VKAuth, "vk-auth", "anonymous", "режим VK авторизации (account/anonymous/teams — VK Teams без ссылки на звонок)")
 	flag.StringVar(&o.VKAnonPath, "vk-anon-path", "vkcalls", "анонимный путь VK TURN (vkcalls/legacy)")
 	flag.StringVar(&o.VKCredsFile, "vk-creds-file", "", "файл с TURN кредами от аккаунта VK")
+	flag.StringVar(&o.TeamsCache, "teams-cache", "", "файл кэша кредов VK Teams (только -vk-auth teams)")
 	flag.StringVar(&o.GoDNS, "go-dns", "yandex", "DNS для VK (yandex/cloudflare/google, doh-yandex/doh-cloudflare/doh-google, custom:IP или doh:URL)")
 	flag.StringVar(&o.DNSFallback, "dns-fallback", "", "DNS текущей сети (оператора/роутера) через запятую — запасной для -go-dns, основной для -go-dns operator")
-	flag.StringVar(&o.Obfs, "obfs", "audio", "режим обфускации (audio/video)")
+	flag.StringVar(&o.Obfs, "obfs", "audio", "режим обфускации (audio/video/unified)")
 	flag.BoolVar(&o.CheckHashes, "check-hashes", false, "проверить VK-хеши и выйти")
 	flag.StringVar(&o.Mode, "mode", "vpn", "режим клиента (vpn|socks|rawtun)")
 	flag.StringVar(&o.SocksAddr, "socks", "127.0.0.1:1080", "локальный SOCKS5 (только -mode socks)")
