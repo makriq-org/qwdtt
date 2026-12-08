@@ -229,3 +229,23 @@ func TestGroupSizesPartialLastGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigDiagAutoApply(t *testing.T) {
+	disabled := false
+	cfg := clientFileConfig{DiagAuto: &disabled}
+	opts := defaultOptionsForTest()
+	opts.DiagAuto = true
+	if err := cfg.apply(opts, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if opts.DiagAuto {
+		t.Fatal("diag-auto: false from config file was ignored")
+	}
+	opts.DiagAuto = true
+	if err := cfg.apply(opts, map[string]bool{"diag-auto": true}); err != nil {
+		t.Fatal(err)
+	}
+	if !opts.DiagAuto {
+		t.Fatal("explicit -diag-auto flag must override config file")
+	}
+}

@@ -71,6 +71,10 @@ func TestParseRawConf(t *testing.T) {
 	if ip.String() != "10.66.0.2" || mtu != 1280 || len(dns) != 2 {
 		t.Fatalf("ip=%v dns=%v mtu=%d", ip, dns, mtu)
 	}
+	_, fallbackDNS, _, err := parseRawConf("RAWCONF:10.66.0.2||1280")
+	if err != nil || len(fallbackDNS) != 1 || fallbackDNS[0].String() != "1.1.1.1" {
+		t.Fatalf("empty RAWCONF dns must default to 1.1.1.1, got %v err %v", fallbackDNS, err)
+	}
 	for _, bad := range []string{"RAWCONF:", "RAWCONF:10.66.0.2|8.8.8.8", "RAWCONF:not-ip|8.8.8.8|1280", "RAWCONF:10.66.0.2|8.8.8.8|100"} {
 		if _, _, _, err = parseRawConf(bad); err == nil {
 			t.Fatalf("%q accepted", bad)

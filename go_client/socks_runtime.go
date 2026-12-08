@@ -12,16 +12,14 @@ import (
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
-// startSocksServer связывает SOCKS5 с уже поднятым netstack. Все dial'ы идут
-// через него, поэтому источником пакетов остаётся выбранный транспорт.
-func startSocksServer(ctx context.Context, opts *clientOptions, listener net.Listener, tnet *netstack.Net, resolver *tunnelResolver) error {
+// startSocksServer связывает SOCKS5 с уже поднятым netstack и открывает
+// слушатель только после готовности туннеля, чтобы внешний супервизор не
+// принимал непривязанный порт за готовый транспорт.
+func startSocksServer(ctx context.Context, opts *clientOptions, tnet *netstack.Net, resolver *tunnelResolver) error {
 	if tnet == nil || resolver == nil {
 		return errors.New("SOCKS5 requires netstack")
 	}
-	if listener == nil {
-		return errors.New("SOCKS5 listener is unavailable")
-	}
-	return serveSocks5(ctx, listener, socksServerConfig{
+	return runSocks5Server(ctx, socksServerConfig{
 		Listen:      opts.SocksAddr,
 		Username:    opts.SocksUser,
 		Password:    opts.SocksPass,
@@ -70,6 +68,9 @@ func parseRawConf(conf string) (netip.Addr, []netip.Addr, int, error) {
 	}
 	if !ip.Is4() {
 		return netip.Addr{}, nil, 0, errors.New("RAWCONF requires an IPv4 client address")
+	}
+	if len(dns) == 0 {
+		dns = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 	}
 	return ip, dns, mtu, nil
 }

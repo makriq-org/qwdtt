@@ -205,6 +205,11 @@ func main() {
 		if !explicit["listen"] && !opts.listenConfigured {
 			opts.Listen = "127.0.0.1:0"
 		}
+		// В headless-режиме (FlClashM) фоновая автодиагностика выключена по
+		// умолчанию, чтобы процесс не запускал лишние TURN/STUN-пробы сам.
+		if !explicit["diag-auto"] && cfg.DiagAuto == nil {
+			opts.DiagAuto = false
+		}
 		if opts.Mode == "socks" && !opts.SocksAuth {
 			log.Fatal("[SOCKS] Локальный SOCKS5 обязан требовать логин и пароль")
 		}
@@ -506,16 +511,8 @@ func main() {
 	}()
 	go stats.RunLoop(shutdownCh)
 	diagCfg.TunnelReceiving = tunnelReceivingRecently
-	go diagWatchdog(ctx, diagCfg, stats, &pauseFlag, *diagAuto, *diagTrigger)
-
-	var socksListener net.Listener
-	if activeConnMode == "socks" {
-		socksListener, err = listenTCP(*socksAddr)
-		if err != nil {
-			log.Fatalf("[SOCKS] Не удалось занять порт %s: %v", *socksAddr, err)
-		}
-		stop := context.AfterFunc(ctx, func() { _ = socksListener.Close() })
-		defer stop()
+	if *diagAuto || *diagTrigger != "" {
+		go diagWatchdog(ctx, diagCfg, stats, &pauseFlag, *diagAuto, *diagTrigger)
 	}
 
 	var disp *Dispatcher
@@ -590,7 +587,7 @@ func main() {
 				disp.AttachPacketConn(newTunPacketConn(tunnel))
 				resolver := newTunnelResolver(tunnel.Net, endpoints)
 				log.Printf("[SOCKS] raw-IP netstack готов (addr=%s dns=%v mtu=%d)", ip, endpoints, mtu)
-				if err := startSocksServer(ctx, opts, socksListener, tunnel.Net, resolver); err != nil {
+				if err := startSocksServer(ctx, opts, tunnel.Net, resolver); err != nil {
 					failConfig(ctx, "[SOCKS] Сервер остановлен: %v", err)
 				}
 				return
@@ -644,7 +641,7 @@ func main() {
 				defer dev.Close()
 				resolver := newTunnelResolver(tnet, endpoints)
 				log.Printf("[SOCKS] WireGuard netstack готов (addr=%v dns=%v)", wgConf.addresses, endpoints)
-				if err := startSocksServer(ctx, opts, socksListener, tnet, resolver); err != nil {
+				if err := startSocksServer(ctx, opts, tnet, resolver); err != nil {
 					failConfig(ctx, "[SOCKS] Сервер остановлен: %v", err)
 				}
 			}

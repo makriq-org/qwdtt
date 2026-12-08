@@ -78,6 +78,7 @@ type clientFileConfig struct {
 	TunFdSock   string   `json:"tun-fd-sock"`
 	NoDTLS      *bool    `json:"notls"`
 	RawMode     *bool    `json:"raw"`
+	DiagAuto    *bool    `json:"diag-auto"`
 }
 
 // readClientConfig читает и валидирует файл. Секреты не логируются.
@@ -270,6 +271,9 @@ func (c *clientFileConfig) apply(o *clientOptions, explicit map[string]bool) err
 				o.Tunnel = tunnelRawIP
 			}
 		})
+	}
+	if c.DiagAuto != nil {
+		set("diag-auto", func() { o.DiagAuto = *c.DiagAuto })
 	}
 	return nil
 }
