@@ -1,5 +1,5 @@
 name: Ручной выпуск
-# Ручной выпуск подписанного apk в публичный репозиторий.
+# Ручной выпуск подписанного APK и Linux-бинарников сервера.
 
 on:
   workflow_dispatch:
@@ -97,7 +97,7 @@ jobs:
           chmod +x gradlew scripts/*.sh
           ./gradlew --no-daemon :app:assembleRelease
 
-      - name: Подготовить артефакты
+      - name: Подготовить APK
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
@@ -116,6 +116,17 @@ jobs:
           FINAL_APK="dist/qWDTT_${INPUT_TAG}.apk"
           cp "$APK_PATH" "$FINAL_APK"
           sha256sum "$FINAL_APK" > "${FINAL_APK}.sha256"
+
+      - name: Собрать сервер для Linux
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            binary="wdtt-server_${INPUT_TAG}_linux_${arch}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "dist/$binary" ./server
+            (cd dist && sha256sum "$binary" > "$binary.sha256")
+          done
 
       - name: Проверить подпись apk
         env:
@@ -165,7 +176,7 @@ jobs:
       - name: Сохранить артефакты процесса
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: release-apk-${{ inputs.tag }}
+          name: release-${{ inputs.tag }}
           path: dist/
 
       - name: Создать выпуск
@@ -187,6 +198,10 @@ jobs:
           gh release create "$INPUT_TAG" \
             "dist/qWDTT_${INPUT_TAG}.apk" \
             "dist/qWDTT_${INPUT_TAG}.apk.sha256" \
+            "dist/wdtt-server_${INPUT_TAG}_linux_amd64" \
+            "dist/wdtt-server_${INPUT_TAG}_linux_amd64.sha256" \
+            "dist/wdtt-server_${INPUT_TAG}_linux_arm64" \
+            "dist/wdtt-server_${INPUT_TAG}_linux_arm64.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "qWDTT $INPUT_TAG" \
