@@ -190,6 +190,15 @@ qwdtt://config?name=Дом&peer=1.2.3.4:56000&hashes=хеш1,хеш2&workers=18&
 
 `server/` → бинарь `wdtt-server`: DTLS, WRAP/RTP, выдача WG-конфига, `/etc/wdtt/passwords.json`, Telegram-бот.
 
+В GitHub Releases доступны Linux-бинарники `wdtt-server_<tag>_linux_amd64` и
+`wdtt-server_<tag>_linux_arm64` с файлами `.sha256`.
+
+По умолчанию сервер включает IPv4 forwarding, настраивает NAT и FORWARD, а
+также применяет сетевые sysctl. Если эти настройки ведёт другой
+инструмент, запускайте сервер с `-manage-network=false`. Сервер поднимет
+интерфейсы туннеля, а правила firewall, forwarding и NAT для `wdtt0` и
+опционального `wdttraw0` задаются на хосте.
+
 Готовый public-образ для `linux/amd64` публикуется в GHCR при изменении серверной части:
 
 ```bash
@@ -219,7 +228,7 @@ export ANDROID_NDK_HOME=/path/to/android-ndk
 
 Одна ABI: `./scripts/build-go-lib.sh arm64-v8a`
 
-Для ручного выпуска в GitHub Actions используйте [`.github/workflows/manual-release.yml`](.github/workflows/manual-release.yml). Он запускается вручную, собирает подписанный `apk` и создаёт выпуск с выбранной меткой.
+Для ручного выпуска в GitHub Actions используйте [`.github/workflows/manual-release.yml`](.github/workflows/manual-release.yml). Он публикует подписанный APK, Linux-бинарники сервера и их контрольные суммы под выбранной меткой.
 
 Обновление из `SpaceNeuroX/master` оформляется pull request командой `./scripts/update-upstream.sh`.
 
