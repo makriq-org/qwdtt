@@ -60,7 +60,7 @@ func (b *loopbackOnlyBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 	return b.Bind.Send(bufs, endpoint)
 }
 
-func startUserspaceWG(keys *wgKeys, wgPort int) (*device.Device, error) {
+func startUserspaceWG(keys *wgKeys, wgPort int, manageNetwork bool) (*device.Device, error) {
 	runCmdSilent("ip", "link", "del", wgIfaceName)
 	time.Sleep(100 * time.Millisecond)
 
@@ -116,9 +116,11 @@ func startUserspaceWG(keys *wgKeys, wgPort int) (*device.Device, error) {
 		return nil, err
 	}
 
-	if err := setupFullConeNAT(ifaceName); err != nil {
-		dev.Close()
-		return nil, err
+	if manageNetwork {
+		if err := setupFullConeNAT(ifaceName); err != nil {
+			dev.Close()
+			return nil, err
+		}
 	}
 
 	go func() {

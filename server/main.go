@@ -31,6 +31,7 @@ func main() {
 	adminCert := flag.String("admin-cert", "", "TLS сертификат admin API")
 	adminKey := flag.String("admin-key", "", "TLS ключ admin API")
 	wgPort := flag.Int("wg-port", defaultInternalWGPort, "WireGuard UDP порт")
+	manageNetwork := flag.Bool("manage-network", true, "настраивать IP forwarding, NAT, правила FORWARD и сетевые sysctl")
 	configDir := flag.String("config-dir", "/etc/wdtt", "директория конфигурации")
 	mainPass := flag.String("password", "", "пароль владельца")
 	mainPassFile := flag.String("password-file", "", "файл пароля владельца")
@@ -107,9 +108,14 @@ func main() {
 		log.Fatalf("[WG] Ключи: %v", err)
 	}
 
-	enableBBR()
+	if *manageNetwork {
+		enableBBR()
+	} else {
+		natType = "Внешняя настройка"
+		log.Println("[NET] IP forwarding, NAT и сетевые sysctl управляются извне")
+	}
 
-	wgDev, err = startUserspaceWG(keys, *wgPort)
+	wgDev, err = startUserspaceWG(keys, *wgPort, *manageNetwork)
 	if err != nil {
 		log.Fatalf("[WG] Запуск: %v", err)
 	}
@@ -248,7 +254,7 @@ func main() {
 	// опционально: если флаг не передан, ничего не создаётся и не трогает
 	// существующие WG-пути (56000/-listen-direct).
 	if *listenRaw != "" {
-		router, err := newRawRouter()
+		router, err := newRawRouter(*manageNetwork)
 		if err != nil {
 			log.Fatalf("[RAW] %v", err)
 		}
